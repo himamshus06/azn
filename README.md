@@ -394,10 +394,17 @@ STORAGE_BACKEND=dynamodb TABLE_NAME=WarmthRelay-dev AWS_REGION=ap-south-1 python
 
 ## Security Considerations and Known Limitations
 
-- **No authentication or authorization:** The current demo API is unauthenticated. Use **synthetic demo data only** on public deployments.
-- **Permissive default CORS:** `template.yaml` defaults `CorsAllowedOrigin` to `*`. Restrict this to your S3/CloudFront origin in production.
+- **No authentication or authorization:** The current demo API Gateway HTTP API has no authorizer configured and is unauthenticated. Use **synthetic demo data only** on public deployments.
+- **Permissive default CORS:** `template.yaml` and `backend/src/warmth_relay/config.py` default `CorsAllowedOrigin` to `*`. Restrict this to your frontend origin (for example, your CloudFront or S3 domain) in production.
+- **Public S3 static website bucket:** `FrontendBucket` allows public `s3:GetObject` access to serve the static React bundle directly over HTTP.
 - **No automated rate limiting or WAF:** API Gateway uses default throttling settings.
 - **DynamoDB scans for cleanup:** `clear_demo_data()` scans the table to remove `is_demo` records, which is intended for small demo datasets only.
+
+**Recommended production hardening:**
+1. Add an Amazon Cognito JWT authorizer to API Gateway with role-based access control (coordinator, volunteer, shelter).
+2. Serve the S3 frontend privately through Amazon CloudFront with Origin Access Control (OAC) and HTTPS, then restrict `CorsAllowedOrigin` to that origin.
+3. Configure API Gateway throttling limits and attach AWS WAF rules for public-facing traffic.
+4. Enable structured CloudWatch alarms and request logging.
 
 ---
 
@@ -422,4 +429,4 @@ STORAGE_BACKEND=dynamodb TABLE_NAME=WarmthRelay-dev AWS_REGION=ap-south-1 python
 
 ## License
 
-No license file has been added yet. Please add an appropriate open-source license (for example, MIT or Apache-2.0) before public redistribution.
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for full details.
