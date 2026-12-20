@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local development database
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/.env
+
+# AWS SAM
+.aws-sam/
+samconfig.toml
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

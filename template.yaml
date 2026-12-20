@@ -1,0 +1,285 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Warmth Relay (AWS Winter Hacks 2026)
+  Community-powered winter donation coordination platform using
+  Amazon DynamoDB, AWS Lambda (Python), Amazon API Gateway (HTTP API), and Amazon S3.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  CorsAllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: Allowed origin for API Gateway CORS (set to S3/CloudFront URL in prod).
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 256
+    CodeUri: backend/src/
+    Environment:
+      Variables:
+        STORAGE_BACKEND: dynamodb
+        TABLE_NAME: !Ref WarmthRelayTable
+        CORS_ALLOWED_ORIGIN: !Ref CorsAllowedOrigin
+        ENVIRONMENT: !Ref Environment
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Amazon DynamoDB — Single-table design with GSI1 for entity queries
+  # ---------------------------------------------------------------------------
+  WarmthRelayTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "WarmthRelay-${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # ---------------------------------------------------------------------------
+  # Amazon API Gateway HTTP API
+  # ---------------------------------------------------------------------------
+  WarmthRelayHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Environment
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowedOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - X-Requested-With
+
+  # ---------------------------------------------------------------------------
+  # Python AWS Lambda Functions (grouped by domain, least-privilege IAM)
+  # ---------------------------------------------------------------------------
+  SuppliesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: warmth_relay.handlers.supplies.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref WarmthRelayTable
+      Events:
+        CollectionPointsList:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/collection-points, Method: GET }
+        CollectionPointsCreate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/collection-points, Method: POST }
+        CollectionPointGet:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/collection-points/{cp_id}"
+            Method: GET
+        CollectionPointPatch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/collection-points/{cp_id}"
+            Method: PATCH
+        InventoryList:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/inventory, Method: GET }
+        InventoryCreate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/inventory, Method: POST }
+        InventoryPatch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/inventory/{item_id}"
+            Method: PATCH
+        InventoryDelete:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/inventory/{item_id}"
+            Method: DELETE
+
+  RequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: warmth_relay.handlers.requests.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref WarmthRelayTable
+      Events:
+        SheltersList:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/shelters, Method: GET }
+        SheltersCreate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/shelters, Method: POST }
+        RequestsList:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/requests, Method: GET }
+        RequestsCreate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/requests, Method: POST }
+        RequestPatch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/requests/{request_id}"
+            Method: PATCH
+
+  MatchingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: warmth_relay.handlers.matching.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref WarmthRelayTable
+      Events:
+        MatchingGet:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/matching, Method: GET }
+        MatchingAllocate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/matching/allocate, Method: POST }
+
+  DeliveriesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: warmth_relay.handlers.deliveries.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref WarmthRelayTable
+      Events:
+        VolunteersList:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/volunteers, Method: GET }
+        VolunteersCreate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/volunteers, Method: POST }
+        DeliveriesList:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/deliveries, Method: GET }
+        DeliveriesCreate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/deliveries, Method: POST }
+        DeliveryClaim:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/deliveries/{delivery_id}/claim"
+            Method: POST
+        DeliveryPickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/deliveries/{delivery_id}/pickup"
+            Method: POST
+        DeliveryConfirm:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/deliveries/{delivery_id}/deliver"
+            Method: POST
+        DeliveryCancel:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmthRelayHttpApi
+            Path: "/api/deliveries/{delivery_id}/cancel"
+            Method: POST
+
+  AnalyticsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: warmth_relay.handlers.analytics.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref WarmthRelayTable
+      Events:
+        HealthGet:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/health, Method: GET }
+        DashboardGet:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/dashboard, Method: GET }
+        ImpactGet:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/impact, Method: GET }
+        ActivityGet:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WarmthRelayHttpApi, Path: /api/activity, Method: GET }
+
+  # ---------------------------------------------------------------------------
+  # Amazon S3 Static Frontend Hosting
+  # ---------------------------------------------------------------------------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "warmth-relay-frontend-${AWS::AccountId}-${Environment}"
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PublicReadForStaticSite
+            Effect: Allow
+            Principal: "*"
+            Action: "s3:GetObject"
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+
+Outputs:
+  ApiBaseUrl:
+    Description: API Gateway HTTP API base URL
+    Value: !Sub "https://${WarmthRelayHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+  DynamoDBTableName:
+    Description: DynamoDB table name
+    Value: !Ref WarmthRelayTable
+  FrontendBucketName:
+    Description: S3 bucket for hosting the React build
+    Value: !Ref FrontendBucket
+  FrontendWebsiteUrl:
+    Description: S3 static website endpoint URL
+    Value: !GetAtt FrontendBucket.WebsiteURL
